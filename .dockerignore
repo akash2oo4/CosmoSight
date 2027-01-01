@@ -1,0 +1,30 @@
+.git
+.venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+cosmosight.egg-info
+
+# Exclude non-backend surfaces from Cloud Build upload context
+frontend/
+dl/
+notebooks_colab/
+tests/
+docs/
+deploy/
+data_raw/
+data_curated/
+checkpoints/
+scripts/*
+!scripts/hydrate_artifacts.py
+
+# Exclude temp files and archives
+*.log
+*.tar.gz
+.env
+.env.*
+.DS_Store

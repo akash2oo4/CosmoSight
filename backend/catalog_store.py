@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -29,6 +31,8 @@ from backend.preprocessing import (
     summarize_redshift_posterior,
 )
 from backend.schemas import ResearchBenchmarksResponse
+
+_CUTOUT_CACHE_MAXSIZE = 128
 
 _PARQUET_TABLES: dict[str, str] = {
     "sky_showcase": "sky_showcase.parquet",
@@ -76,6 +80,12 @@ class CatalogStore:
         self._conn.execute(f"SET memory_limit='{int(settings.duckdb_mem_mb)}MB';")
         self._conn.execute("SET threads=2;")
         self._conn.execute("SET preserve_insertion_order=false;")
+        # Serialize DuckDB queries against the shared memory pool (cutouts_showcase is a
+        # single ~26 MB column row group, so concurrent scans exceed DuckDB's memory limit).
+        self._db_lock = threading.Lock()
+        # Separate lock keeps cutout cache hits off _db_lock; lock order is always _db_lock -> _cache_lock.
+        self._cache_lock = threading.Lock()
+        self._cutout_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
 
         self.available_tables: dict[str, bool] = {}
         self.catalog_counts: dict[str, int] = {"galaxies": 0, "gnn_edges": 0, "lightcurves": 0}
@@ -102,14 +112,16 @@ class CatalogStore:
 
     @contextmanager
     def cursor(self) -> Iterator[duckdb.DuckDBPyConnection]:
-        cur = self._conn.cursor()
-        try:
-            yield cur
-        finally:
-            cur.close()
+        with self._db_lock:
+            cur = self._conn.cursor()
+            try:
+                yield cur
+            finally:
+                cur.close()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._db_lock:
+            self._conn.close()
 
     def _verify_manifest_if_enabled(self) -> None:
         if not self.settings.verify_manifest:
@@ -322,21 +334,47 @@ class CatalogStore:
         )
 
     def get_cutout_webp(self, obj_id: str, variant: str) -> bytes:
-        """Read ``raw_webp`` or ``denoised_webp`` BLOB directly from ``cutouts_showcase.parquet``."""
+        """Read ``raw_webp`` or ``denoised_webp`` BLOB from bounded LRU cache or ``cutouts_showcase.parquet``."""
         self._require_table("cutouts_showcase")
+        cache_key = (obj_id, variant)
+        with self._cache_lock:
+            cached = self._cutout_cache.get(cache_key)
+            if cached is not None:
+                self._cutout_cache.move_to_end(cache_key)
+                return cached
+
         col = "raw_webp" if variant == "raw" else "denoised_webp"
-        with self.cursor() as cur:
-            row = cur.execute(
-                f"SELECT {col} FROM cutouts_showcase WHERE obj_id = ? LIMIT 1", [obj_id]
-            ).fetchone()
-        if row is None or row[0] is None:
-            raise APIError(
-                status_code=404,
-                code="OBJECT_NOT_FOUND",
-                message=f"Cutout '{variant}' not found for galaxy '{obj_id}'.",
-                detail={"obj_id": obj_id, "variant": variant},
-            )
-        return bytes(row[0])
+        with self._db_lock:
+            # Re-check cache after acquiring _db_lock to coalesce concurrent misses on the same cutout.
+            with self._cache_lock:
+                cached = self._cutout_cache.get(cache_key)
+                if cached is not None:
+                    self._cutout_cache.move_to_end(cache_key)
+                    return cached
+
+            cur = self._conn.cursor()
+            try:
+                row = cur.execute(
+                    f"SELECT {col} FROM cutouts_showcase WHERE obj_id = ? LIMIT 1", [obj_id]
+                ).fetchone()
+            finally:
+                cur.close()
+
+            if row is None or row[0] is None:
+                raise APIError(
+                    status_code=404,
+                    code="OBJECT_NOT_FOUND",
+                    message=f"Cutout '{variant}' not found for galaxy '{obj_id}'.",
+                    detail={"obj_id": obj_id, "variant": variant},
+                )
+
+            data = bytes(row[0])
+            with self._cache_lock:
+                self._cutout_cache[cache_key] = data
+                self._cutout_cache.move_to_end(cache_key)
+                while len(self._cutout_cache) > _CUTOUT_CACHE_MAXSIZE:
+                    self._cutout_cache.popitem(last=False)
+            return data
 
     def get_sky_object(self, obj_id: str, max_neighbors: int = 10) -> dict[str, Any]:
         """Assemble complete multimodal galaxy packet from packed Parquet tables."""

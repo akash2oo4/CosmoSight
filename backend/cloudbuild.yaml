@@ -1,0 +1,32 @@
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "backend/Dockerfile"
+      - "--build-arg"
+      - "ARTIFACT_SOURCE=${_ARTIFACT_SOURCE}"
+      - "--build-arg"
+      - "COSMOSIGHT_GCS_BUCKET=${_GCS_BUCKET}"
+      - "--build-arg"
+      - "COSMOSIGHT_GCS_PREFIX=${_GCS_PREFIX}"
+      - "--build-arg"
+      - "COSMOSIGHT_HF_DATASET_REPO=${_HF_REPO}"
+      - "--build-arg"
+      - "COSMOSIGHT_ARTIFACT_REV=${_ARTIFACT_REV}"
+      - "-t"
+      - "${_IMAGE}"
+      - "."
+
+images:
+  - "${_IMAGE}"
+
+substitutions:
+  _IMAGE: ""
+  _ARTIFACT_SOURCE: "local"
+  _GCS_BUCKET: ""
+  _GCS_PREFIX: "cosmosight-artifacts/v1.0.0"
+  _HF_REPO: ""
+  _ARTIFACT_REV: "v1.0.0"
+
+timeout: "900s"

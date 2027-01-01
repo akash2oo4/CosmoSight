@@ -18,6 +18,9 @@ frontend/.next/
 frontend/out/
 frontend/.env*.local
 frontend/.taste-skill/
+frontend/tsconfig.tsbuildinfo
+frontend/next-env.d.ts
+.firebaserc
 
 # Curated raw data, checkpoints & local training scratch
 data_raw/

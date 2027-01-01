@@ -1,0 +1,16 @@
+# Firebase App Hosting configuration for CosmoSight Next.js 15 frontend
+# Update NEXT_PUBLIC_API_URL to your deployed Cloud Run backend URL before deploying.
+
+runConfig:
+  cpu: 1
+  memoryMiB: 512
+  minInstances: 0
+  maxInstances: 2
+  concurrency: 80
+
+env:
+  - variable: NEXT_PUBLIC_API_URL
+    value: https://<YOUR_CLOUD_RUN_BACKEND_URL>
+    availability:
+      - BUILD
+      - RUNTIME

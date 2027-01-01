@@ -1,0 +1,50 @@
+/* CosmoSight Observatory design tokens (non-violet blue-black-cornflower system) */
+
+:root {
+  /* Ground and surfaces */
+  --p-bg: #0a0d14;
+  --p-surface: #131824;
+  --obs-void: #05070D;
+  --obs-surface: #0B0F1A;
+  --obs-elevated: #131824;
+  --obs-border: rgba(148, 163, 184, 0.14);
+  --obs-border-strong: rgba(148, 163, 184, 0.28);
+
+  /* Ink and accent */
+  --p-ink: #e9edf3;
+  --p-muted: #8891a1;
+  --p-accent: #5ab9fc;
+  --p-accent-ink: #0a0d14;
+
+  /* Scientific semantics */
+  --sci-cyan: #22D3EE;
+  --sci-gold: #FBBF24;
+  --sci-coral: #FB7185;
+  --sci-emerald: #34D399;
+
+  /* 10-class Galaxy10 DECaLS morphology palette (zero violet; matches colormaps.ts) */
+  --morph-0: #FB7185;
+  --morph-1: #F97316;
+  --morph-2: #FBBF24;
+  --morph-3: #FDE047;
+  --morph-4: #A3E635;
+  --morph-5: #34D399;
+  --morph-6: #2DD4BF;
+  --morph-7: #22D3EE;
+  --morph-8: #5AB9FC;
+  --morph-9: #3B82F6;
+
+  /* Typography bridge (next/font injects --font-display and --font-mono on html) */
+  --font-text: var(--font-display), "Epilogue", system-ui, sans-serif;
+
+  /* Layout and motion */
+  --obs-header-h: 56px;
+  --obs-radius: 2px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.telemetry {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}

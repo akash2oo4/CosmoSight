@@ -59,7 +59,11 @@ class Settings(BaseSettings):
     max_inflight_uploads: int = Field(default=2, ge=1, le=8)
     upload_semaphore_timeout_s: float = Field(default=2.0, gt=0.0, le=30.0)
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
-    cors_origin_regex: str = r"^https://cosmosight(-[a-z0-9-]+)?\.vercel\.app$"
+    cors_origin_regex: str = (
+        r"^https://([a-z0-9-]+--[a-z0-9-]+\.[a-z0-9-]+\.hosted\.app"
+        r"|[a-z0-9-]+\.(web\.app|firebaseapp\.com|run\.app)"
+        r"|cosmosight(-[a-z0-9-]+)?\.vercel\.app)$"
+    )
     verify_manifest: bool = False
 
     @property

@@ -1,0 +1,14 @@
+{
+  "apphosting": {
+    "backendId": "cosmosight-web",
+    "rootDir": "frontend",
+    "ignore": [
+      "node_modules",
+      ".next",
+      ".taste-skill",
+      ".git",
+      "firebase-debug.log",
+      "firebase-debug.*.log"
+    ]
+  }
+}
