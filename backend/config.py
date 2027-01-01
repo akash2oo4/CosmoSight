@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     version: str = "1.0.0"
     artifacts_dir: Path = Field(default_factory=_default_artifacts_dir)
     ort_threads: int = Field(default_factory=_default_ort_threads, ge=1, le=16)
-    duckdb_mem_mb: int = Field(default=32, ge=16, le=256)
+    duckdb_mem_mb: int = Field(default=128, ge=16, le=512)
     rss_limit_mb: int = Field(default=450, ge=256, le=4096)
     max_upload_bytes: int = Field(default=5_242_880, ge=1024, le=20_971_520)
     max_inflight_uploads: int = Field(default=2, ge=1, le=8)
