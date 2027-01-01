@@ -1,25 +1,23 @@
 # CosmoSight Deployment Guide: Google Cloud Run + Firebase App Hosting
 
-> Status: **Prepared only (not deployed yet).** Everything is pre-wired for a late-January launch using a Google AI Pro **\$10/month GCP credit**.
+## 1. Architecture & Scale-to-Zero Cost Estimate
 
-## 1. Architecture & Credit-Safe Cost Estimate
-
-| Component | Service | Scaling & Compute | Free Tier / Credit Estimate (Portfolio Traffic) |
+| Component | Service | Scaling & Compute | Free Tier / Estimate (Low Traffic) |
 | :--- | :--- | :--- | :--- |
-| **Backend API** (`backend/`) | Google Cloud Run | `2 vCPU`, `1 GiB RAM`, `min=0`, `max=1`, `--cpu-throttling` (request-based billing), `--cpu-boost` | Free tier: 2M requests, 180k vCPU-s, 360k GiB-s / month. Typical portfolio traffic: **\$0.00 to \$1.00 / mo**. |
-| **Container Image** (`229 MiB` artifacts + Python 3.12) | Artifact Registry | 1 tagged image (`us-central1`) | Free tier: 0.5 GB storage / month. Set a cleanup policy to keep only the latest 1 to 2 tags: **\$0.00 to \$0.20 / mo**. |
-| **Frontend Web App** (`frontend/`) | Firebase App Hosting (Blaze plan) | `1 vCPU`, `512 MiB RAM`, `minInstances=0`, `maxInstances=2` ([apphosting.yaml](../../frontend/apphosting.yaml)) | Scale-to-zero SSR/static hosting (`/` serves `landing.html`, `/app/*` runs Next.js 15). Typical portfolio traffic: **\$0.00 to \$1.00 / mo**. |
-| **Optional Artifact Bucket** (only if deploying from Git CI instead of local laptop) | Cloud Storage Standard | `229 MiB` private bucket | Free tier: 5 GB in `us-central1` / month: **\$0.00 / mo**. |
+| **Backend API** (`backend/`) | Google Cloud Run | `2 vCPU`, `1 GiB RAM`, `min=0`, `max=1`, `--cpu-throttling` (request-based billing), `--cpu-boost` | Free tier: 2M requests, 180k vCPU-s, 360k GiB-s / month. Typical low traffic: **$0.00 to $1.00 / mo**. |
+| **Container Image** (`229 MiB` artifacts + Python 3.12) | Artifact Registry | 1 tagged image (`us-central1`) | Free tier: 0.5 GB storage / month. Set a cleanup policy to keep only the latest 1 to 2 tags: **$0.00 to $0.20 / mo**. |
+| **Frontend Web App** (`frontend/`) | Firebase App Hosting (Blaze plan) | `1 vCPU`, `512 MiB RAM`, `minInstances=0`, `maxInstances=2` ([apphosting.yaml](../../frontend/apphosting.yaml)) | Scale-to-zero SSR/static hosting (`/` serves `landing.html`, `/app/*` runs Next.js 15). Typical low traffic: **$0.00 to $1.00 / mo**. |
+| **Optional Artifact Bucket** (only if deploying from Git CI instead of local laptop) | Cloud Storage Standard | `229 MiB` private bucket | Free tier: 5 GB in `us-central1` / month: **$0.00 / mo**. |
 
-**Estimated total:** roughly **\$0 to \$2 / month** for portfolio/resume demos, leaving large headroom inside the **\$10/month** credit.
+**Estimated total:** roughly **$0 to $2 / month** for low-traffic deployments within GCP free-tier quotas.
 
 ## 2. One-Time Guardrails Before First Deploy (Billing & Alerts)
 
 1. In Google Cloud Console, select your Firebase/GCP project (Blaze plan is required for Cloud Run & Firebase App Hosting).
-2. Confirm your **\$10/month Google AI Pro developer credit** appears under **Billing -> Credits**.
+2. Confirm any active GCP credits under **Billing -> Credits**.
 3. Create a **Budget Alert** under **Billing -> Budgets & alerts**:
-   - Monthly budget amount: **\$10**
-   - Email threshold rules: **50% (\$5)**, **80% (\$8)**, and **100% (\$10)**.
+   - Monthly budget amount: **$10**
+   - Email threshold rules: **50% ($5)**, **80% ($8)**, and **100% ($10)**.
 4. Enable required APIs (once, in Console or via `gcloud services enable` after confirming):
    - Cloud Run Admin API (`run.googleapis.com`)
    - Cloud Build API (`cloudbuild.googleapis.com`)

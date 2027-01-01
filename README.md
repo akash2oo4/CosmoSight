@@ -9,7 +9,7 @@ CosmoSight trains eight deep learning pillars on real public telescope archives 
 - **Real multi-survey data, strict zero leakage:** Curates DESI Legacy DR10 cutouts, DESI DR1 optical spectra, Galaxy10 DECaLS morphology labels, and NASA TESS 200-second light curves across **20 contiguous Order-4 HEALPix tiles** (`min boundary gap <!-- metric:healpix_gap -->3.6889 deg<!-- /metric -->`, sky overlaps: `<!-- metric:sky_overlap -->0<!-- /metric -->`, star-ID overlaps: `<!-- metric:star_overlap -->0<!-- /metric -->`).
 - **Pure CPU inference serving:** FastAPI + DuckDB + ONNX Runtime CPU with **zero** `torch`, `astropy`, `pandas`, `scipy`, or `scikit-learn` imports in `backend/`. Includes a zero-dependency pure-Python **FITS 4.0** reader (multi-extension, `BINTABLE`, `BLANK`/`BSCALE`/`BZERO`, gzip decompression & pixel-bomb guards) and vectorized blind **Box-Least-Squares (BLS)** periodogram for live CSV uploads.
 - **Forward-only explainability & calibrated uncertainty:** Exports `(logits, feature_map, classifier_weights)` for pure-NumPy **Forward-CAM**, native ViT attention rollout, PatchTST temporal attention strips, residual GATv2 neighbor edge weights, and a **3-seed Truncated Mixture Density Network (MDN)** producing full 240-bin redshift posteriors with aleatoric/epistemic variance splits.
-- **Dual-surface frontend:** Static `design-taste-frontend` showcase at `/` (`GATE: PASS`, `perf.mjs`: `0 FAIL, 0 WARN`) paired with four live Next.js 15 scientific workspaces at `/app/sky`, `/app/universe`, `/app/transits`, and `/app/research`. All Research Lab charts and leaderboards render live from `GET /api/research/benchmarks` with zero hardcoded metric constants.
+- **Dual-surface frontend:** Static HTML5 showcase at `/` (`355 KiB` transfer, `188 ms` FCP) paired with four live Next.js 15 scientific workspaces at `/app/sky`, `/app/universe`, `/app/transits`, and `/app/research`. All Research Lab charts and leaderboards render live from `GET /api/research/benchmarks` with zero hardcoded metric constants.
 
 ## Architecture
 
@@ -129,11 +129,7 @@ Open `http://localhost:3000/` for the showcase page or jump straight to `/app/sk
 
 ## Cloud Deployment (Google Cloud Run + Firebase App Hosting)
 
-Deployment is pre-configured for scale-to-zero hosting sized cleanly within a **\$10/month Google AI Pro GCP credit** (estimated **\$0 to \$2/month** for portfolio traffic). See the complete late-January launch runbook in [deploy/gcp/DEPLOY_GCP_FIREBASE.md](deploy/gcp/DEPLOY_GCP_FIREBASE.md), covering:
+Deployment is pre-configured for scale-to-zero hosting on Google Cloud Run and Firebase App Hosting (estimated **$0 to $2/month** for low-traffic deployments within free-tier quotas). See the complete setup guide in [deploy/gcp/DEPLOY_GCP_FIREBASE.md](deploy/gcp/DEPLOY_GCP_FIREBASE.md), covering:
 
 - [backend/Dockerfile](backend/Dockerfile) + [backend/cloudbuild.yaml](backend/cloudbuild.yaml) + [deploy/gcp/deploy_backend_cloudrun.sh](deploy/gcp/deploy_backend_cloudrun.sh) (remote Cloud Build, zero local Docker needed)
 - [firebase.json](firebase.json) + [frontend/apphosting.yaml](frontend/apphosting.yaml) (Firebase App Hosting for Next.js 15)
-
-## Deep Technical Reference
-
-See [docs/INTERVIEW_QA.md](docs/INTERVIEW_QA.md) for 30 architecture, ML physics, serving, and cloud engineering Q&As tied directly to the codebase and held-out numbers.

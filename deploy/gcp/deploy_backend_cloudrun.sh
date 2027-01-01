@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Deploy CosmoSight FastAPI + ONNX Runtime CPU backend to Google Cloud Run.
-# Prepared for late-January launch using monthly GCP credits.
 # Does NOT run automatically; pass --project <ID> and optional --dry-run to preview.
 
 set -euo pipefail

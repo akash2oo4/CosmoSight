@@ -8,7 +8,7 @@ Reads data_artifacts/catalog/{sky_showcase,spectra_showcase,cutouts_showcase}.pa
 3. Stamps real DESI object IDs, redshifts, morphology labels, anomaly scores,
    1D optical spectrum SVG polyline (with redshifted vacuum emission markers),
    and 240-bin MDN posterior SVG curve (with 90% HDI shading) into landing.html.
-   Intentionally omits raw RA/Dec coordinates to satisfy tasteskill Rule 9.
+   Intentionally omits raw RA/Dec coordinates to keep landing preview markup concise.
 """
 
 from __future__ import annotations

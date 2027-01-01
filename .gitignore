@@ -52,3 +52,6 @@ Thumbs.db
 .ipynb_checkpoints/
 .vscode/
 .idea/
+
+# Local notes (kept locally only)
+docs/*.md
