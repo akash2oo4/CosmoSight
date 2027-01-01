@@ -240,7 +240,15 @@ def export_single_onnx_model(
     if quantize_int8:
         prep_path = work / f"{final_path.stem}_prep.onnx"
         quant_path = work / f"{final_path.stem}_qint8.onnx"
-        quant_pre_process(str(raw_fp32), str(prep_path), skip_symbolic_shape=False)
+        try:
+            quant_pre_process(str(raw_fp32), str(prep_path), skip_symbolic_shape=False)
+        except Exception:
+            quant_pre_process(
+                str(raw_fp32),
+                str(prep_path),
+                skip_symbolic_shape=True,
+                skip_onnx_shape=False,
+            )
         quantize_dynamic(
             model_input=str(prep_path),
             model_output=str(quant_path),
@@ -252,10 +260,12 @@ def export_single_onnx_model(
         )
         candidate_path = quant_path
 
-    # Offline ORT_ENABLE_ALL graph pre-optimization (so serving loads with ORT_DISABLE_ALL)
+    # Offline ORT_ENABLE_EXTENDED graph pre-optimization (portable across Intel AVX-512
+    # Colab export CPUs and AMD Ryzen AVX2 serving CPUs; avoids Nchwc ISA lock-in while
+    # still fusing LayerNorm/GELU/MatMul+Add so serving loads cleanly with ORT_DISABLE_ALL).
     final_path.parent.mkdir(parents=True, exist_ok=True)
     opt_opts = ort.SessionOptions()
-    opt_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opt_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
     opt_opts.optimized_model_filepath = str(final_path)
     _opt_sess = ort.InferenceSession(str(candidate_path), sess_options=opt_opts, providers=["CPUExecutionProvider"])
     del _opt_sess

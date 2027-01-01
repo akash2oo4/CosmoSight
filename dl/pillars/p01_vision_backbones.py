@@ -324,7 +324,14 @@ class ExplicitViTAttention(nn.Module):
         self.proj_drop = orig_attn.proj_drop
         self.last_attn: torch.Tensor | None = None
 
-    def forward(self, x: torch.Tensor, attn_mask: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        attn_mask: torch.Tensor | None = None,
+        is_causal: bool = False,
+        **_kwargs: Any,
+    ) -> torch.Tensor:
+        del is_causal
         b, n, c = x.shape
         qkv = self.qkv(x).reshape(b, n, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4)
         q, k, v = qkv.unbind(0)
