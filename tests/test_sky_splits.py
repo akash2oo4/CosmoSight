@@ -26,7 +26,7 @@ from dl.data.splits import (
     compute_interior_core_mask,
     compute_min_split_vertex_separation_deg,
 )
-from dl.data.mmu_loader import _extract_grz_cube
+from dl.data.mmu_loader import _extract_grz_cube, _extract_rgb_cutout, _extract_spectrum_arrays
 from dl.data.tess_loader import _resolve_star_labels_and_subsample
 from dl.data.transforms import (
     apply_d4_transform,
@@ -203,6 +203,25 @@ def test_lupton_asinh_rgb_sanitization_sky_noise_and_crop() -> None:
     )
     assert flx3.shape == (3, 4, 4)
     assert [float(flx3[c, 0, 0]) for c in range(3)] == [1.0, 2.0, 3.0]
+
+    # Verify nested-pandas DataFrame spectrum & DR10 rgb PNG fast-path extraction
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.fromarray(np.full((160, 160, 3), 42, dtype=np.uint8)).save(buf, format="PNG")
+    rgb_128, s_sig = _extract_rgb_cutout({"rgb_ls": {"bytes": buf.getvalue(), "path": None}})
+    assert rgb_128.shape == (128, 128, 3) and s_sig.shape == (3,)
+    spec_df = pd.DataFrame(
+        {
+            "lambda": np.linspace(3600.0, 9600.0, 100),
+            "flux": np.ones(100),
+            "ivar": np.ones(100),
+            "mask": np.zeros(100, dtype=bool),
+        }
+    )
+    lam_o, flx_o, ivr_o, msk_o = _extract_spectrum_arrays({"spectrum_spec": spec_df})
+    assert lam_o.shape == (100,) and flx_o.shape == (100,) and ivr_o.shape == (100,) and msk_o.shape == (100,)
 
 
 @pytest.mark.unit

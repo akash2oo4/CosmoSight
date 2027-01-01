@@ -14,6 +14,7 @@ Headless CLI (colab-mcp or local):
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import io
 import json
 import os
@@ -133,7 +134,12 @@ def _extract_grz_cube(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray | Non
 def _extract_spectrum_arrays(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
     """Extract observed vacuum wavelength, flux, ivar, and mask from a DESI/SDSS row."""
     spec = _get_col(row, "spectrum_spec", "spectrum")
-    if isinstance(spec, dict):
+    if isinstance(spec, pd.DataFrame):
+        lam = spec["lambda"].to_numpy() if "lambda" in spec.columns else None
+        flx = spec["flux"].to_numpy() if "flux" in spec.columns else None
+        ivr = spec["ivar"].to_numpy() if "ivar" in spec.columns else None
+        msk = spec["mask"].to_numpy() if "mask" in spec.columns else None
+    elif isinstance(spec, dict):
         lam = spec.get("lambda")
         flx = spec.get("flux")
         ivr = spec.get("ivar")
@@ -164,7 +170,7 @@ def _extract_rgb_cutout(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
         arr = np.asarray(Image.open(io.BytesIO(bytes(raw_bytes))).convert("RGB"), dtype=np.uint8)
     else:
         arr = np.asarray(raw_bytes, dtype=np.uint8)
-    rgb_128 = center_crop_rgb(arr, size=config.MODEL_IMAGE_SIZE)
+    rgb_128 = center_crop_rgb(arr, target_size=config.MODEL_IMAGE_SIZE)
     rgb_01 = rgb_128.astype(np.float32) / 255.0
     border = np.concatenate(
         [
@@ -335,6 +341,7 @@ def _curate_single_tile_lsdb(
     sigma_list: list[np.ndarray] = []
     spec_flux_list: list[np.ndarray] = []
     spec_mask_list: list[np.ndarray] = []
+    first_err: str | None = None
 
     for idx in range(len(df_raw)):
         row = df_raw.iloc[idx].to_dict()
@@ -365,7 +372,9 @@ def _curate_single_tile_lsdb(
             q_info = compute_spectroscopic_quenching_indices(
                 lam_obs, spec_flx, spec_ivr, z_val, mask_obs=spec_msk
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if first_err is None:
+                first_err = f"{type(exc).__name__}: {exc}"
             continue
 
         obj_id_raw = _get_col(row, "object_id_ls", "object_id", "TARGETID_spec", "TARGETID", default=f"tile{tile_id}_{idx}")
@@ -401,6 +410,11 @@ def _curate_single_tile_lsdb(
         spec_flux_list.append(spec_scaled.astype(np.float16))
         spec_mask_list.append(spec_valid)
 
+    if len(df_raw) > 0 and not records:
+        raise RuntimeError(
+            f"Tile {tile_id}: parsed 0/{len(df_raw)} matched galaxies (first error: {first_err})"
+        )
+
     df_out = pd.DataFrame(records)
     rgb_arr = np.stack(rgb_list, axis=0) if rgb_list else np.zeros((0, 128, 128, 3), dtype=np.uint8)
     sigma_arr = np.stack(sigma_list, axis=0) if sigma_list else np.zeros((0, 3), dtype=np.float32)
@@ -426,12 +440,27 @@ def _curate_single_tile_lsdb(
     return df_out, rgb_arr, sigma_arr, sflux_arr, smask_arr
 
 
+def _curate_tile_worker(args: tuple[int, str, int | None, bool, bool]) -> tuple[int, int, float]:
+    """Worker entrypoint for parallel per-tile curation (persists checkpoint to disk)."""
+    tid, tile_dir_str, max_per_tile, use_sdss_fallback, use_raw_flux = args
+    t0 = time.perf_counter()
+    df_t, _, _, _, _ = _curate_single_tile_lsdb(
+        tid,
+        tile_dir=Path(tile_dir_str),
+        max_per_tile=max_per_tile,
+        use_sdss_fallback=use_sdss_fallback,
+        use_raw_flux=use_raw_flux,
+    )
+    return tid, int(len(df_t)), float(time.perf_counter() - t0)
+
+
 def curate_mmu_dataset(
     work_dir: str | Path | None = None,
     tiles: tuple[int, ...] | list[int] | None = None,
     max_per_tile: int | None = None,
     use_sdss_fallback: bool = False,
     use_raw_flux: bool = False,
+    tile_workers: int = 1,
 ) -> dict[str, Any]:
     """Curate cross-matched Legacy Survey + DESI + PROVABGS across contiguous HEALPix tiles."""
     dirs = config.get_work_subdirs(work_dir)
@@ -442,8 +471,24 @@ def curate_mmu_dataset(
     graph_dir.mkdir(parents=True, exist_ok=True)
 
     active_tiles = tuple(tiles) if tiles is not None else config.ALL_ACTIVE_HEALPIX_TILES
-    dfs, rgbs, sigs, sfluxes, smasks = [], [], [], [], []
+    if tile_workers > 1 and len(active_tiles) > 1:
+        tasks = [
+            (tid, str(tile_dir), max_per_tile, use_sdss_fallback, use_raw_flux)
+            for tid in active_tiles
+        ]
+        done_count = 0
+        with ProcessPoolExecutor(max_workers=tile_workers) as ex:
+            futs = [ex.submit(_curate_tile_worker, t) for t in tasks]
+            for fut in as_completed(futs):
+                tid, nrows, sec = fut.result()
+                done_count += 1
+                print(
+                    f"[mmu_loader] Tile {done_count}/{len(active_tiles)} (hp4={tid}): "
+                    f"{nrows} galaxies curated in {sec:.1f}s",
+                    flush=True,
+                )
 
+    dfs, rgbs, sigs, sfluxes, smasks = [], [], [], [], []
     for i, tid in enumerate(active_tiles, start=1):
         t0 = time.perf_counter()
         df_t, rgb_t, sig_t, sf_t, sm_t = _curate_single_tile_lsdb(
@@ -453,11 +498,12 @@ def curate_mmu_dataset(
             use_sdss_fallback=use_sdss_fallback,
             use_raw_flux=use_raw_flux,
         )
-        print(
-            f"[mmu_loader] Tile {i}/{len(active_tiles)} (hp4={tid}): "
-            f"{len(df_t)} galaxies curated in {time.perf_counter() - t0:.1f}s",
-            flush=True,
-        )
+        if tile_workers <= 1:
+            print(
+                f"[mmu_loader] Tile {i}/{len(active_tiles)} (hp4={tid}): "
+                f"{len(df_t)} galaxies curated in {time.perf_counter() - t0:.1f}s",
+                flush=True,
+            )
         if not df_t.empty:
             dfs.append(df_t)
             rgbs.append(rgb_t)
@@ -617,6 +663,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--max-per-tile", type=int, default=None, help="Optional cap per tile (e.g. 10 for dry-run).")
     parser.add_argument("--sdss-fallback", action="store_true", help="Use SDSS DR17 HATS fallback instead of DESI DR1.")
     parser.add_argument("--use-raw-flux", action="store_true", help="Stream full raw float32 image flux+ivar instead of DR10 rgb PNG.")
+    parser.add_argument("--tile-workers", type=int, default=1, help="Parallel tile worker processes (e.g. 3 on Colab High-RAM).")
     return parser.parse_args()
 
 
@@ -628,6 +675,7 @@ def main() -> None:
         max_per_tile=args.max_per_tile,
         use_sdss_fallback=args.sdss_fallback,
         use_raw_flux=args.use_raw_flux,
+        tile_workers=args.tile_workers,
     )
     print(json.dumps(summary, indent=2))
 

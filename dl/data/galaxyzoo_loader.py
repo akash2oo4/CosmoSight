@@ -215,7 +215,12 @@ def _crossmatch_gz10_test_with_desi(df_test: pd.DataFrame, out_dir: Path) -> int
     for idx in range(len(matched)):
         row = matched.iloc[idx].to_dict()
         spec = row.get("spectrum_desi", row.get("spectrum"))
-        if isinstance(spec, dict):
+        if isinstance(spec, pd.DataFrame):
+            lam = spec["lambda"].to_numpy() if "lambda" in spec.columns else None
+            flx = spec["flux"].to_numpy() if "flux" in spec.columns else None
+            ivr = spec["ivar"].to_numpy() if "ivar" in spec.columns else None
+            msk = spec["mask"].to_numpy() if "mask" in spec.columns else None
+        elif isinstance(spec, dict):
             lam, flx, ivr, msk = spec.get("lambda"), spec.get("flux"), spec.get("ivar"), spec.get("mask")
         else:
             lam = row.get("spectrum_desi.lambda", row.get("spectrum.lambda", row.get("spectrum_lambda")))
