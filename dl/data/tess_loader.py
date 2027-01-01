@@ -204,6 +204,7 @@ def _resolve_star_labels_and_subsample(
     subsample EBs and non-transits strictly at the star level.
     """
     out = df.copy()
+    out = out.loc[out["tic_id"].notna()].reset_index(drop=True)
     out["tic_id"] = out["tic_id"].astype(np.int64)
     out["raw_label_id"] = [_map_raw_label(v) for v in out["label"]]
 
@@ -278,17 +279,44 @@ def curate_tess_dataset(
         )
 
     use_astropy = not fast_numpy_bls
-    tasks = [
-        (
-            i,
-            np.asarray(df.at[i, "flux"], dtype=np.float32),
-            float(df.at[i, "t_start"]),
-            float(df.at[i, "t_end"]),
-            int(df.at[i, "n_real"]),
-            use_astropy,
-        )
-        for i in range(len(df))
-    ]
+    tasks: list[tuple[int, np.ndarray, float, float, int, bool]] = []
+    resolved_n_real: dict[int, int] = {}
+    has_n_real = "n_real" in df.columns
+    has_t_start = "t_start" in df.columns
+    has_t_end = "t_end" in df.columns
+
+    for i in range(len(df)):
+        raw_flux = df.at[i, "flux"]
+        if raw_flux is None:
+            continue
+        flux_arr = np.asarray(raw_flux, dtype=np.float32)
+        if flux_arr.ndim != 1 or flux_arr.size < 50:
+            continue
+
+        n_real_val = df.at[i, "n_real"] if has_n_real else None
+        if n_real_val is not None and pd.notna(n_real_val) and np.isfinite(float(n_real_val)) and int(float(n_real_val)) >= 50:
+            n_real_int = min(int(float(n_real_val)), int(flux_arr.size))
+        else:
+            n_real_int = int(flux_arr.size)
+
+        ts_val = df.at[i, "t_start"] if has_t_start else None
+        te_val = df.at[i, "t_end"] if has_t_end else None
+        if (
+            ts_val is not None
+            and te_val is not None
+            and pd.notna(ts_val)
+            and pd.notna(te_val)
+            and np.isfinite(float(ts_val))
+            and np.isfinite(float(te_val))
+            and float(te_val) > float(ts_val)
+        ):
+            t_start_f, t_end_f = float(ts_val), float(te_val)
+        else:
+            # Exact 200-second TESS FFI cadence fallback when timestamp metadata is NaN
+            t_start_f, t_end_f = 0.0, float(n_real_int) * (200.0 / 86400.0)
+
+        resolved_n_real[i] = n_real_int
+        tasks.append((i, flux_arr, t_start_f, t_end_f, n_real_int, use_astropy))
 
     workers = max_workers if max_workers is not None else min(4, max(1, (len(tasks) // 8) or 1))
     results: list[tuple[int, dict[str, Any] | None]]
@@ -305,7 +333,8 @@ def curate_tess_dataset(
         if res is None:
             continue
         tic_id = int(df.at[idx, "tic_id"])
-        sector = int(df.at[idx, "sector"]) if "sector" in df.columns else 0
+        sec_raw = df.at[idx, "sector"] if "sector" in df.columns else None
+        sector = int(float(sec_raw)) if (sec_raw is not None and pd.notna(sec_raw) and np.isfinite(float(sec_raw))) else 0
         lbl = int(df.at[idx, "label_id"])
         tap = tap_lookup.get(tic_id, {})
 
@@ -322,7 +351,7 @@ def curate_tess_dataset(
                 "label": lbl,
                 "true_label": config.LC_CLASS_NAMES[lbl],
                 "tmag": float(df.at[idx, "tmag"]) if "tmag" in df.columns and pd.notna(df.at[idx, "tmag"]) else float("nan"),
-                "n_real": int(df.at[idx, "n_real"]),
+                "n_real": int(resolved_n_real.get(idx, res["n_finite"])),
                 "period_days": res["period_days"],
                 "epoch_t0_btjd": res["t0_days"],
                 "duration_hours": res["duration_days"] * 24.0,
