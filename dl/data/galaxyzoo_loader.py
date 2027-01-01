@@ -169,7 +169,38 @@ def _crossmatch_gz10_test_with_desi(df_test: pd.DataFrame, out_dir: Path) -> int
         dec_column="dec",
         catalog_name="gz10_test",
     )
-    desi_cat = lsdb.open_catalog(config.HF_HATS_DESI_DR1)
+    desi_cols = ["ra", "dec", "Z", "SPECTYPE", "ZCAT_PRIMARY", "redshift_good", "spectrum"]
+    desi_filters = [
+        ("Z", ">=", config.MMU_Z_MIN),
+        ("Z", "<=", config.MMU_Z_MAX),
+        ("SPECTYPE", "==", "GALAXY"),
+        ("ZCAT_PRIMARY", "==", True),
+        ("redshift_good", "==", True),
+    ]
+    search_filter = None
+    try:
+        from mocpy import MOC  # noqa: PLC0415
+
+        unique_hp4 = np.unique(safe_test["healpix_id"].to_numpy(dtype=np.uint64))
+        if unique_hp4.size > 0:
+            moc = MOC.from_healpix_cells(
+                ipix=unique_hp4,
+                depth=np.full(unique_hp4.size, config.HEALPIX_ORDER, dtype=np.uint8),
+                max_depth=config.HEALPIX_ORDER,
+            )
+            search_filter = lsdb.MOCSearch(moc)
+    except Exception:  # noqa: BLE001
+        search_filter = None
+
+    desi_cat = lsdb.open_catalog(
+        config.HF_HATS_DESI_DR1,
+        search_filter=search_filter,
+        columns=desi_cols,
+        filters=desi_filters,
+        error_empty_filter=False,
+    )
+    if desi_cat.npartitions == 0:
+        return 0
     matched = gz_cat.crossmatch(
         desi_cat,
         radius_arcsec=config.MMU_CROSSMATCH_RADIUS_ARCSEC,
@@ -183,14 +214,14 @@ def _crossmatch_gz10_test_with_desi(df_test: pd.DataFrame, out_dir: Path) -> int
     rows, fluxes, masks = [], [], []
     for idx in range(len(matched)):
         row = matched.iloc[idx].to_dict()
-        spec = row.get("spectrum")
+        spec = row.get("spectrum_desi", row.get("spectrum"))
         if isinstance(spec, dict):
             lam, flx, ivr, msk = spec.get("lambda"), spec.get("flux"), spec.get("ivar"), spec.get("mask")
         else:
-            lam = row.get("spectrum.lambda", row.get("spectrum_lambda"))
-            flx = row.get("spectrum.flux", row.get("spectrum_flux"))
-            ivr = row.get("spectrum.ivar", row.get("spectrum_ivar"))
-            msk = row.get("spectrum.mask", row.get("spectrum_mask"))
+            lam = row.get("spectrum_desi.lambda", row.get("spectrum.lambda", row.get("spectrum_lambda")))
+            flx = row.get("spectrum_desi.flux", row.get("spectrum.flux", row.get("spectrum_flux")))
+            ivr = row.get("spectrum_desi.ivar", row.get("spectrum.ivar", row.get("spectrum_ivar")))
+            msk = row.get("spectrum_desi.mask", row.get("spectrum.mask", row.get("spectrum_mask")))
         if lam is None or flx is None or ivr is None:
             continue
         sf, sm, _, ok = resample_spectrum(lam, flx, ivr, msk)

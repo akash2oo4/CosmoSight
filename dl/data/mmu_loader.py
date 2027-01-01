@@ -14,14 +14,17 @@ Headless CLI (colab-mcp or local):
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from PIL import Image
 
 from dl import config
 from dl.data.splits import (
@@ -32,6 +35,7 @@ from dl.data.splits import (
     radec_to_healpix,
 )
 from dl.data.transforms import (
+    center_crop_rgb,
     compute_spectroscopic_quenching_indices,
     fit_image_norm_stats,
     fit_spectrum_norm_stats,
@@ -150,18 +154,47 @@ def _extract_spectrum_arrays(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarra
     )
 
 
+def _extract_rgb_cutout(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+    """Decode pre-rendered DR10 Lupton Asinh ``rgb`` PNG (160x160x3) -> 128x128x3 uint8 + border sky sigma."""
+    rgb_val = _get_col(row, "rgb_ls", "rgb")
+    if rgb_val is None:
+        raise ValueError("Missing rgb column")
+    raw_bytes = rgb_val["bytes"] if isinstance(rgb_val, dict) else rgb_val
+    if isinstance(raw_bytes, (bytes, bytearray, memoryview)):
+        arr = np.asarray(Image.open(io.BytesIO(bytes(raw_bytes))).convert("RGB"), dtype=np.uint8)
+    else:
+        arr = np.asarray(raw_bytes, dtype=np.uint8)
+    rgb_128 = center_crop_rgb(arr, size=config.MODEL_IMAGE_SIZE)
+    rgb_01 = rgb_128.astype(np.float32) / 255.0
+    border = np.concatenate(
+        [
+            rgb_01[:8, :, :].reshape(-1, 3),
+            rgb_01[-8:, :, :].reshape(-1, 3),
+            rgb_01[8:-8, :8, :].reshape(-1, 3),
+            rgb_01[8:-8, -8:, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    med = np.median(border, axis=0)
+    sky_sig = (1.4826 * np.median(np.abs(border - med[None, :]), axis=0)).astype(np.float32)
+    return rgb_128, sky_sig
+
+
 def _make_tile_search_filter(tile_id: int) -> Any:
-    """Build an LSDB spatial filter covering Order-4 NESTED ``tile_id``."""
+    """Build an exact LSDB MOCSearch filter covering Order-4 NESTED ``tile_id``."""
+    import lsdb  # noqa: PLC0415
+
     try:
         from mocpy import MOC  # noqa: PLC0415
 
-        return MOC.from_healpix_cells(
+        moc = MOC.from_healpix_cells(
             ipix=np.array([int(tile_id)], dtype=np.uint64),
             depth=np.array([config.HEALPIX_ORDER], dtype=np.uint8),
+            max_depth=config.HEALPIX_ORDER,
         )
+        return lsdb.MOCSearch(moc)
     except Exception:  # noqa: BLE001
         import astropy.units as u  # noqa: PLC0415
-        import lsdb  # noqa: PLC0415
         from astropy_healpix import HEALPix  # noqa: PLC0415
 
         hp = HEALPix(nside=config.HEALPIX_NSIDE, order="nested")
@@ -179,6 +212,7 @@ def _curate_single_tile_lsdb(
     tile_dir: Path,
     max_per_tile: int | None = None,
     use_sdss_fallback: bool = False,
+    use_raw_flux: bool = False,
 ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Stream, cross-match, filter, and preprocess one Order-4 HEALPix tile via LSDB."""
     done_marker = tile_dir / f"tile_{tile_id}.done"
@@ -199,38 +233,80 @@ def _curate_single_tile_lsdb(
     import lsdb  # noqa: PLC0415 — Colab curation dependency
 
     sfilter = _make_tile_search_filter(tile_id)
-    ls_cat = lsdb.open_catalog(config.HF_HATS_LEGACYSURVEY, search_filter=sfilter)
+    img_col = "image" if use_raw_flux else "rgb"
+    ls_cols = [
+        "ra",
+        "dec",
+        "object_id",
+        "EBV",
+        "FLUX_G",
+        "FLUX_R",
+        "FLUX_I",
+        "FLUX_Z",
+        "SHAPE_R",
+        "SHAPE_E1",
+        "SHAPE_E2",
+        img_col,
+    ]
+    ls_cat = lsdb.open_catalog(
+        config.HF_HATS_LEGACYSURVEY,
+        search_filter=sfilter,
+        columns=ls_cols,
+        filters=[("FLUX_R", ">=", config.MMU_FLUX_R_MIN_NMGY)],
+    )
+
     spec_url = config.HF_HATS_SDSS_DR17_FALLBACK if use_sdss_fallback else config.HF_HATS_DESI_DR1
-    spec_cat = lsdb.open_catalog(spec_url, search_filter=sfilter)
+    if use_sdss_fallback:
+        spec_cat = lsdb.open_catalog(spec_url, search_filter=sfilter)
+    else:
+        spec_cols = [
+            "ra",
+            "dec",
+            "object_id",
+            "TARGETID",
+            "Z",
+            "ZERR",
+            "SPECTYPE",
+            "ZCAT_PRIMARY",
+            "redshift_good",
+            "good_pixel_fraction",
+            "spectrum",
+        ]
+        spec_cat = lsdb.open_catalog(
+            spec_url,
+            search_filter=sfilter,
+            columns=spec_cols,
+            filters=[
+                ("Z", ">=", config.MMU_Z_MIN),
+                ("Z", "<=", config.MMU_Z_MAX),
+                ("SPECTYPE", "==", "GALAXY"),
+                ("ZCAT_PRIMARY", "==", True),
+                ("redshift_good", "==", True),
+            ],
+        )
 
-    # Filter bright Legacy Survey targets (r < 18.8) before cross-match
-    if "FLUX_R" in ls_cat.columns:
-        ls_cat = ls_cat.query(f"FLUX_R >= {config.MMU_FLUX_R_MIN_NMGY}")
-
-    if not use_sdss_fallback and "Z" in spec_cat.columns:
-        q_str = f"Z >= {config.MMU_Z_MIN} and Z <= {config.MMU_Z_MAX} and SPECTYPE == 'GALAXY'"
-        if "ZCAT_PRIMARY" in spec_cat.columns:
-            q_str += " and ZCAT_PRIMARY == True"
-        if "redshift_good" in spec_cat.columns:
-            q_str += " and redshift_good == True"
-        spec_cat = spec_cat.query(q_str)
-
-    matched = ls_cat.crossmatch(
-        spec_cat,
+    matched = spec_cat.crossmatch(
+        ls_cat,
         radius_arcsec=config.MMU_CROSSMATCH_RADIUS_ARCSEC,
         n_neighbors=1,
-        suffixes=("_ls", "_spec"),
+        suffixes=("_spec", "_ls"),
     )
 
     try:
-        prov_cat = lsdb.open_catalog(config.HF_HATS_DESI_PROVABGS, search_filter=sfilter)
-        matched = matched.crossmatch(
-            prov_cat,
-            radius_arcsec=config.MMU_CROSSMATCH_RADIUS_ARCSEC,
-            n_neighbors=1,
-            suffixes=("", "_prov"),
-            how="left",
+        prov_cat = lsdb.open_catalog(
+            config.HF_HATS_DESI_PROVABGS,
+            search_filter=sfilter,
+            columns=["ra", "dec", "LOG_MSTAR", "AVG_SFR"],
+            error_empty_filter=False,
         )
+        if prov_cat.npartitions > 0:
+            matched = matched.crossmatch(
+                prov_cat,
+                radius_arcsec=config.MMU_CROSSMATCH_RADIUS_ARCSEC,
+                n_neighbors=1,
+                suffixes=("", "_prov"),
+                how="left",
+            )
     except Exception:  # noqa: BLE001
         pass
 
@@ -273,9 +349,13 @@ def _curate_single_tile_lsdb(
             continue
 
         try:
-            flux_grz, ivar_grz, mask_grz = _extract_grz_cube(row)
-            clean_grz, sky_sig = sanitize_and_crop_cutout(flux_grz, ivar_grz, mask_grz)
-            rgb_01 = lupton_asinh_rgb(clean_grz)
+            if not use_raw_flux and _get_col(row, "rgb_ls", "rgb") is not None:
+                rgb_hwc, sky_sig = _extract_rgb_cutout(row)
+            else:
+                flux_grz, ivar_grz, mask_grz = _extract_grz_cube(row)
+                clean_grz, sky_sig = sanitize_and_crop_cutout(flux_grz, ivar_grz, mask_grz)
+                rgb_01 = lupton_asinh_rgb(clean_grz)
+                rgb_hwc = np.clip(np.rint(np.transpose(rgb_01, (1, 2, 0)) * 255.0), 0, 255).astype(np.uint8)
             lam_obs, spec_flx, spec_ivr, spec_msk = _extract_spectrum_arrays(row)
             spec_scaled, spec_valid, valid_frac, accepted = resample_spectrum(
                 lam_obs, spec_flx, spec_ivr, spec_msk
@@ -290,7 +370,6 @@ def _curate_single_tile_lsdb(
 
         obj_id_raw = _get_col(row, "object_id_ls", "object_id", "TARGETID_spec", "TARGETID", default=f"tile{tile_id}_{idx}")
         obj_id = str(obj_id_raw).replace("/", "_").replace(" ", "_")
-        rgb_hwc = np.clip(np.rint(np.transpose(rgb_01, (1, 2, 0)) * 255.0), 0, 255).astype(np.uint8)
 
         log_mstar_raw = _get_col(row, "LOG_MSTAR_prov", "LOG_MSTAR")
         avg_sfr_raw = _get_col(row, "AVG_SFR_prov", "AVG_SFR")
@@ -352,6 +431,7 @@ def curate_mmu_dataset(
     tiles: tuple[int, ...] | list[int] | None = None,
     max_per_tile: int | None = None,
     use_sdss_fallback: bool = False,
+    use_raw_flux: bool = False,
 ) -> dict[str, Any]:
     """Curate cross-matched Legacy Survey + DESI + PROVABGS across contiguous HEALPix tiles."""
     dirs = config.get_work_subdirs(work_dir)
@@ -364,9 +444,19 @@ def curate_mmu_dataset(
     active_tiles = tuple(tiles) if tiles is not None else config.ALL_ACTIVE_HEALPIX_TILES
     dfs, rgbs, sigs, sfluxes, smasks = [], [], [], [], []
 
-    for tid in active_tiles:
+    for i, tid in enumerate(active_tiles, start=1):
+        t0 = time.perf_counter()
         df_t, rgb_t, sig_t, sf_t, sm_t = _curate_single_tile_lsdb(
-            tid, tile_dir=tile_dir, max_per_tile=max_per_tile, use_sdss_fallback=use_sdss_fallback
+            tid,
+            tile_dir=tile_dir,
+            max_per_tile=max_per_tile,
+            use_sdss_fallback=use_sdss_fallback,
+            use_raw_flux=use_raw_flux,
+        )
+        print(
+            f"[mmu_loader] Tile {i}/{len(active_tiles)} (hp4={tid}): "
+            f"{len(df_t)} galaxies curated in {time.perf_counter() - t0:.1f}s",
+            flush=True,
         )
         if not df_t.empty:
             dfs.append(df_t)
@@ -526,6 +616,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--tiles", type=int, nargs="+", default=None, help="Subset of Order-4 HEALPix tile IDs.")
     parser.add_argument("--max-per-tile", type=int, default=None, help="Optional cap per tile (e.g. 10 for dry-run).")
     parser.add_argument("--sdss-fallback", action="store_true", help="Use SDSS DR17 HATS fallback instead of DESI DR1.")
+    parser.add_argument("--use-raw-flux", action="store_true", help="Stream full raw float32 image flux+ivar instead of DR10 rgb PNG.")
     return parser.parse_args()
 
 
@@ -536,6 +627,7 @@ def main() -> None:
         tiles=args.tiles,
         max_per_tile=args.max_per_tile,
         use_sdss_fallback=args.sdss_fallback,
+        use_raw_flux=args.use_raw_flux,
     )
     print(json.dumps(summary, indent=2))
 
