@@ -1,0 +1,12 @@
+# Local laptop development & Phase 1 split/transform unit-testing dependencies.
+# NEVER installed in backend/Dockerfile or imported by backend/.
+-r requirements-local.txt
+pytest==9.2.0
+httpx==0.29.0
+scipy==1.18.1
+pandas==3.1.2
+pyarrow==27.0.0
+h5py==3.16.0
+scikit-learn==1.10.0
+astropy==8.0.3
+astropy-healpix==2.0.1

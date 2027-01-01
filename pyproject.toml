@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cosmosight"
+version = "1.0.0"
+description = "CosmoSight — Multimodal Deep Learning Astrophysics Observatory"
+requires-python = ">=3.12,<3.14"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["dl*", "backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+markers = [
+    "unit: fast offline tests without binary data_artifacts",
+    "integration: end-to-end tests against real exported data_artifacts",
+    "requires_torch: Colab GPU/PyTorch forward-pass and ONNX parity tests",
+]

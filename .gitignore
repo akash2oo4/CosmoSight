@@ -1,0 +1,51 @@
+# Python environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+uv-dev.lock.txt
+
+# Frontend build & caches
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env*.local
+frontend/.taste-skill/
+
+# Curated raw data, checkpoints & local training scratch
+data_raw/
+data_curated/
+checkpoints/
+*.h5
+*.hdf5
+*.pt
+*.pth
+*.ckpt
+*.fits
+*.fits.gz
+*.tar.gz
+
+# Binary production artifacts (hosted on version-pinned HF Dataset Hub)
+data_artifacts/models_onnx/*.onnx
+data_artifacts/models_onnx/*.onnx.data
+data_artifacts/catalog/*
+!data_artifacts/catalog/.gitkeep
+
+# Explicitly tracked artifact metadata & evaluation truth
+!data_artifacts/manifest.sha256.json
+!data_artifacts/models_onnx/preprocess_config.json
+!data_artifacts/benchmarks/*.json
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
+.vscode/
+.idea/
