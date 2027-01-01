@@ -336,7 +336,12 @@ def _evaluate_int8_retention_delta(
         if not (cat_p.exists() and rgb_p.exists()):
             return 0.0
         df = pd.read_parquet(cat_p)
-        te_idx = np.flatnonzero((df["split"] == "test").to_numpy())[:max_samples]
+        te_all = np.flatnonzero((df["split"] == "test").to_numpy())
+        rng = np.random.default_rng(config.SEED)
+        if te_all.size > max_samples:
+            te_idx = np.sort(rng.choice(te_all, size=max_samples, replace=False))
+        else:
+            te_idx = te_all
         rgb = np.load(rgb_p, mmap_mode="r")[te_idx]
         mean_np = np.asarray(ch_mean, dtype=np.float32)[None, :, None, None]
         std_np = np.maximum(np.asarray(ch_std, dtype=np.float32)[None, :, None, None], 1e-6)
@@ -376,7 +381,12 @@ def _evaluate_int8_retention_delta(
         if not cat_p.exists():
             return 0.0
         df = pd.read_parquet(cat_p)
-        te_idx = np.flatnonzero((df["split"] == "test").to_numpy())[:max_samples]
+        te_all = np.flatnonzero((df["split"] == "test").to_numpy())
+        rng = np.random.default_rng(config.SEED)
+        if te_all.size > max_samples:
+            te_idx = np.sort(rng.choice(te_all, size=max_samples, replace=False))
+        else:
+            te_idx = te_all
         gv = np.load(curated / "tess" / "tess_global_views_f32.npy", mmap_mode="r")[te_idx].astype(np.float32)
         gm = (np.load(curated / "tess" / "tess_global_masks_u8.npy", mmap_mode="r")[te_idx] > 0).astype(np.float32)
         lv = np.load(curated / "tess" / "tess_local_views_f32.npy", mmap_mode="r")[te_idx].astype(np.float32)
@@ -450,7 +460,10 @@ def export_all_serving_models(
         ["image"],
         ["logits", "ensemble_logits", "feature_map", "classifier_weights"],
         models_dir / config.SERVING_ONNX_MODELS["vision_convnext_tiny"],
-        quantize_int8=True,
+        # Keep ConvNeXt-Tiny in pre-optimized FP32: on CPU dynamic INT8 was both slower
+        # (18.43 ms vs 13.49 ms) and dropped Macro-F1 by 1.25%, whereas FP32 stays well
+        # under the 300 MiB bundle cap (~230 MiB total) with 0.0% accuracy loss.
+        quantize_int8=False,
         scratch_dir=scratch,
     )
     cn_delta = _evaluate_int8_retention_delta(
