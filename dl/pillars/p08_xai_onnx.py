@@ -178,8 +178,15 @@ def export_single_onnx_model(
 
     model = model.eval().cpu()
     cpu_inputs = tuple(t.detach().cpu().float() for t in sample_inputs)
+    # PyTorch 2.14+ torch.export raises CONSTRAINT_VIOLATION (Invalid ranges [2:1]) when
+    # a dynamic batch dim is traced with sample batch size B=1; trace with B=2 while
+    # verifying exact serving parity & CPU latency at B=1 (cpu_inputs).
+    export_inputs = tuple(
+        t.repeat(2, *([1] * (t.ndim - 1))) if (t.ndim >= 1 and t.shape[0] == 1) else t
+        for t in cpu_inputs
+    )
     batch_dim = torch.export.Dim("batch", min=1, max=64)
-    dyn_shapes = tuple({0: batch_dim} for _ in cpu_inputs)
+    dyn_shapes = tuple({0: batch_dim} for _ in export_inputs)
 
     work = scratch_dir if scratch_dir is not None else final_path.parent / "_tmp_export"
     work.mkdir(parents=True, exist_ok=True)
@@ -193,7 +200,7 @@ def export_single_onnx_model(
 
         torch.onnx.export(
             model,
-            cpu_inputs,
+            export_inputs,
             str(raw_fp32),
             opset_version=config.ONNX_OPSET_VERSION,
             dynamo=True,
