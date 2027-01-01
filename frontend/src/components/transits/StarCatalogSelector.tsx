@@ -34,11 +34,11 @@ export function getShortDispositionLabel(label: string | null | undefined): stri
   return "Non-Transit";
 }
 
-const FILTER_OPTIONS: readonly { id: DispositionFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "confirmed", label: "Confirmed" },
-  { id: "eb", label: "Eclipsing Binary" },
-  { id: "non_transit", label: "Non-Transit" },
+const FILTER_OPTIONS: readonly { id: DispositionFilter; label: string; fullLabel: string }[] = [
+  { id: "all", label: "All", fullLabel: "All targets" },
+  { id: "confirmed", label: "Confirmed", fullLabel: "Confirmed Exoplanet" },
+  { id: "eb", label: "Eclipsing", fullLabel: "Eclipsing Binary" },
+  { id: "non_transit", label: "Non-Transit", fullLabel: "Non-Transit" },
 ];
 
 export interface StarCatalogSelectorProps {
@@ -120,6 +120,8 @@ export function StarCatalogSelector({
                 key={opt.id}
                 type="button"
                 aria-pressed={active}
+                aria-label={`${opt.fullLabel} (${counts[opt.id]})`}
+                title={opt.fullLabel}
                 onClick={() => onFilterChange(opt.id)}
                 className="obs-seg__btn justify-between px-2 py-1.5 text-[12px] leading-tight"
                 style={{

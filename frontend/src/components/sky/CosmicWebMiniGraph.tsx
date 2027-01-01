@@ -154,13 +154,14 @@ export function CosmicWebMiniGraph({
                 strokeDasharray="2 3"
               />
               <text
-                x={CX + 4}
-                y={CY - 56}
+                x={SVG_W - 8}
+                y={14}
+                textAnchor="end"
                 fill="#8891a1"
-                fontSize="8.5"
+                fontSize="9"
                 fontFamily="JetBrains Mono, ui-monospace, monospace"
               >
-                {fmtFixed(layout.maxExtentArcmin, 1)}&apos;
+                R = {fmtFixed(layout.maxExtentArcmin, 1)}&apos;
               </text>
 
               {/* Edges weighted by GATv2 attention */}
